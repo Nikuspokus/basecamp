@@ -4,26 +4,29 @@
   const URL_ = 'https://fqzkrrluyrisrkuechkl.supabase.co', KEY = 'sb_publishable_QLrlH708z-rAzJ6-mG7GnA_mtjlyaG8';
   const sb = window.supabase.createClient(URL_, KEY), $ = i => document.getElementById(i);
   const COLS = ['runs', 'marches', 'jours', 'ticks', 'cfg'];
-  // Champs fournis par Garmin : ils priment sur une saisie manuelle et ne sont pas recopiés.
-  const GAR = { runs: ['d', 'km', 'sec', 'fc', 'fmax', 'cad', 'up', 'temp', 'tr', 'cd'], marches: ['d', 'km', 'sec', 'fc', 'fmax', 'cad', 'up'], jours: ['s', 'v', 'b', 'fr', 'pas'] };
+  // Ce que Garmin fournit prime sur une saisie manuelle (sauf le titre) et n'est pas recopié dans « saisies ».
   let garmin = { runs: {}, marches: {}, jours: {} }, last = {}, subs = {}, loading = null, sync = null;
   const must = ({ data, error }) => { if (error) throw error; return data; };
 
   async function load() {
     return loading ??= (async () => {
-      const [se, jo, sa, sy] = await Promise.all([
+      const [se, jo, sa, sy, me] = await Promise.all([
         sb.from('seances').select('id,type,data').order('debut', { ascending: false }).limit(1000).then(must),
         sb.from('jours').select('jour,data').order('jour', { ascending: false }).limit(1000).then(must),
         sb.from('saisies').select('col,id,data').limit(1000).then(must),
         sb.from('synchros').select('quand,ok,detail').order('quand', { ascending: false }).limit(1).then(must),
+        sb.from('mesures').select('cle,jour,data').order('jour').limit(1000).then(must),
       ]);
-      const G = { runs: {}, marches: {}, jours: {} }, all = Object.fromEntries(COLS.map(c => [c, {}]));
-      for (const x of se) { const c = /running$/.test(x.type) ? 'runs' : /(walking|hiking)$/.test(x.type) ? 'marches' : null; if (c) { const { essais, ...d } = x.data; G[c][d.d] = d; } }
-      for (const x of jo) G.jours[x.jour] = x.data;
+      const G = { runs: {}, marches: {}, jours: {} }, all = Object.fromEntries([...COLS, 'velos', 'mes'].map(c => [c, {}]));
+      for (const x of se) { const c = /running$/.test(x.type) ? 'runs' : /(walking|hiking)$/.test(x.type) ? 'marches' : null, { essais, ...d } = x.data; if (c) G[c][d.d] = d; else if (/(cycling|biking)$/.test(x.type)) { delete d.tr; all.velos[d.d] = d; } }
+      for (const x of jo) G.jours[x.jour] = { ...x.data, ...(x.data.im != null ? { mi: x.data.im + 2 * (x.data.iv || 0) } : {}) };
+      for (const x of me) if (x.cle === 'poids' && x.data.kg) (G.jours[x.jour] ??= {}).kga = x.data.kg; else if (x.cle === 'vo2' && x.data.v) (all.mes.vo2 ??= { l: [] }).l.push([x.jour, x.data.v]); else if (x.cle === 'age' || x.cle === 'zones') all.mes[x.cle] = x.data;
       for (const x of sa) all[x.col][x.id] = x.data;
-      for (const c in G) for (const [id, g] of Object.entries(G[c])) { const u = all[c][id]; all[c][id] = { ...u, ...Object.fromEntries(Object.entries(g).filter(([k]) => c !== 'jours' || GAR.jours.includes(k))), ...(u?.t ? { t: u.t } : {}) }; }
+      for (const c in G) for (const [id, g] of Object.entries(G[c])) { const u = all[c][id]; all[c][id] = { ...u, ...g, ...(u?.t ? { t: u.t } : {}) }; }
+      const ps = Object.keys(all.jours).filter(d => all.jours[d].kga).sort(); for (const d of ps) all.jours[d].kg = +(all.jours[d].kga - all.jours[ps[0]].kga).toFixed(1);
+      const u = all.cfg.reglages; all.cfg.reglages = { fcmax: 180, ...u, ...(u?.fcu ? {} : all.mes.zones?.max ? { fcmax: all.mes.zones.max } : {}) };
       garmin = G; sync = sy[0] ?? null; status();
-      for (const c of COLS) { const s = JSON.stringify(all[c]); if (s === last[c]) continue; last[c] = s; subs[c]?.({ docs: Object.entries(all[c]).map(([id, d]) => ({ id, data: () => d })) }); }
+      for (const c of ['mes', 'velos', ...COLS]) { const s = JSON.stringify(all[c]); if (s === last[c]) continue; last[c] = s; subs[c]?.({ docs: Object.entries(all[c]).map(([id, d]) => ({ id, data: () => d })) }); }
     })().finally(() => { loading = null; });
   }
 
@@ -33,7 +36,7 @@
       return {
         async set(v) {
           const g = garmin[col]?.[id], data = { ...v };
-          if (g) for (const k of GAR[col]) if (g[k] != null) delete data[k];
+          if (g) for (const k in g) if (k !== 't') delete data[k];
           must(await sb.from('saisies').upsert({ col, id, data, maj: new Date().toISOString() })); delete last[col];
         },
         async delete() { must(await sb.from('saisies').delete().eq('col', col).eq('id', id)); delete last[col]; },

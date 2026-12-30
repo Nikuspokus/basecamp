@@ -8,8 +8,9 @@ srv = http.server.ThreadingHTTPServer(('localhost', 8123), functools.partial(H, 
 j = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip('=')
 TOK = j({'alg': 'HS256', 'typ': 'JWT'}) + '.' + j({'sub': 'u1', 'exp': int(time.time()) + 3600, 'role': 'authenticated'}) + '.x'
 tr = [x for i in range(90) for x in ((7.2, 150) if i // 12 % 2 else (5, 112))]
-DB = {'seances': [{'id': 2, 'type': 'running', 'data': {'d': '2027-01-05-1830', 't': 'Course test', 'km': 1.6, 'sec': 900, 'fc': 131, 'fmax': 165, 'cad': 140, 'tr': tr}}, {'id': 1, 'type': 'walking', 'data': {'d': '2027-01-04-1800', 't': 'Marche', 'km': 2, 'sec': 1500, 'fc': 100}}],
-      'jours': [{'jour': '2027-01-06', 'data': {'s': 7.4, 'v': 45, 'b': 80, 'fr': 60, 'pas': 5000}}], 'saisies': [{'col': 'runs', 'id': '2027-01-05-1830', 'data': {'t': 'Mon titre', 'eff': 4}}],
+DB = {'seances': [{'id': 2, 'type': 'running', 'data': {'d': '2027-01-05-1830', 't': 'Course test', 'km': 1.6, 'sec': 900, 'fc': 131, 'fmax': 165, 'cad': 140, 'tr': tr, 'chg': 44, 'te': 2.5, 'tel': 'TEMPO', 'rct': 286, 'rca': 160, 'cal': 150, 'vmax': 9.6}}, {'id': 1, 'type': 'walking', 'data': {'d': '2027-01-04-1800', 't': 'Marche', 'km': 2, 'sec': 1500, 'fc': 100, 'chg': 20}}, {'id': 3, 'type': 'cycling', 'data': {'d': '2027-01-05-1000', 't': 'Velo', 'km': 12, 'sec': 3000, 'fc': 150, 'fmax': 178, 'chg': 170, 'te': 4.8, 'hz': [0, 90, 700, 2000, 210]}}],
+      'mesures': [{'cle': 'vo2', 'jour': '2027-01-04', 'data': {'v': 35.2}}, {'cle': 'poids', 'jour': '2027-01-04', 'data': {'kg': 80}}, {'cle': 'age', 'jour': '2027-01-06', 'data': {'age': 40, 'reel': 38}}, {'cle': 'zones', 'jour': '2027-01-06', 'data': {'max': 190, 'z': [95, 114, 133, 152, 171]}}],
+      'jours': [{'jour': '2027-01-06', 'data': {'s': 7.4, 'v': 45, 'b': 80, 'fr': 60, 'pas': 5000, 'sp': 1.2, 'sl': 4.1, 'sx': 1.9, 'sa': .2, 'sn': 8.3, 'sd': 23.6, 'sf': 7.1, 'ss': 76, 'st': 30, 'im': 20, 'iv': 10}}], 'saisies': [{'col': 'runs', 'id': '2027-01-05-1830', 'data': {'t': 'Mon titre', 'eff': 4}}],
       'synchros': [{'quand': '2027-01-06T06:17:00Z', 'ok': True, 'detail': {}}]}
 posts = []
 def api(r):
@@ -27,15 +28,17 @@ with sync_playwright() as p:
     b = p.chromium.launch(); err = []
     for W, HT, c in ((1200, 900, 'light'), (390, 844, 'dark')):
         x = b.new_context(viewport={'width': W, 'height': HT}, color_scheme=c); x.route('https://*.supabase.co/**', api); g = x.new_page(); g.clock.install(time='2027-01-06T09:00:00'); g.clock.resume()
-        g.on('pageerror', lambda e: err.append(str(e))); g.on('console', lambda m: err.append(m.text) if m.type == 'error' and '400' not in m.text else None)
+        g.on('pageerror', lambda e: (err.append(str(e)), print('ERREUR', str(e)[:300]))); g.on('console', lambda m: err.append(m.text) if m.type == 'error' and '400' not in m.text else None)
         g.goto('http://localhost:8123/'); g.wait_for_selector('#login:not([hidden])'); g.wait_for_timeout(300); g.screenshot(path=f'/tmp/p/login{W}.png')
         g.fill('#lMail', 'a@b.c'); g.fill('#lPass', 'faux'); g.click('#lGo'); g.wait_for_selector('#lMsg:has-text("incorrect")')
         g.fill('#lPass', 'bon'); g.click('#lGo'); g.wait_for_selector('#login', state='hidden'); g.wait_for_timeout(1200)
         g.screenshot(path=f'/tmp/p/home{W}.png', full_page=True); assert '7' in g.inner_text('#etat'), g.inner_text('#etat')
-        g.evaluate("location.hash='seances'"); g.wait_for_timeout(700); t = g.inner_text('#v-seances'); assert 'Mon titre' in t and 'Marches' in t, t; g.screenshot(path=f'/tmp/p/se{W}.png', full_page=True)
+        g.evaluate("location.hash='seances'"); g.wait_for_timeout(700); t = g.inner_text('#v-seances'); assert 'Mon titre' in t and 'Marches' in t and 'Vélo' in t, t; g.screenshot(path=f'/tmp/p/se{W}.png', full_page=True)
         g.evaluate("document.querySelectorAll('#det details').forEach(d=>d.open=true)"); n0 = len(posts); g.fill('#nE', '7'); g.dispatch_event('#nE', 'change'); g.wait_for_timeout(600); assert len(posts) > n0; s = posts[-1][1]; s = s[0] if isinstance(s, list) else s
         assert s['data'] == {'t': 'Mon titre', 'eff': 7}, s
-        g.evaluate("location.hash='donnees'"); g.wait_for_timeout(500); g.screenshot(path=f'/tmp/p/do{W}.png', full_page=True); a = g.inner_text('#gSync'); g.click('#bSync'); g.wait_for_timeout(5000); assert g.inner_text('#gSync') != a, a; print(W, a, '->', g.inner_text('#gSync'), '|', g.inner_text('#saveMsg'))
+        g.evaluate("location.hash='recup'"); g.wait_for_timeout(900); t = g.inner_text('#sante'); assert all(k in t for k in ('Dernière nuit', 'Charge sur 7 jours', 'Ta capacité', '133')), t; assert g.evaluate('document.documentElement.scrollWidth') <= W; g.screenshot(path=f'/tmp/p/pr{W}.png', full_page=True)
+        g.evaluate("location.hash='plan'"); g.wait_for_timeout(700); g.screenshot(path=f'/tmp/p/pl{W}.png')
+        g.evaluate("location.hash='donnees'"); g.wait_for_timeout(500); assert g.input_value('#iM') == '190'; g.screenshot(path=f'/tmp/p/do{W}.png', full_page=True); a = g.inner_text('#gSync'); g.click('#bSync'); g.wait_for_timeout(5000); assert g.inner_text('#gSync') != a, a; print(W, a, '->', g.inner_text('#gSync'), '|', g.inner_text('#saveMsg'))
         assert g.evaluate('document.documentElement.scrollWidth') <= W
         g.reload(); g.wait_for_timeout(1000); assert g.is_hidden('#login'); g.evaluate('navigator.serviceWorker.ready.then(()=>1)')
         x.set_offline(True); g.reload(); g.wait_for_timeout(1000); assert g.is_hidden('#login') and "Mon titre" in g.evaluate("localStorage.getItem('bc')"), 'hors ligne'; x.set_offline(False)
