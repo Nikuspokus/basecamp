@@ -17,14 +17,7 @@
         sb.from('synchros').select('quand,ok,detail').order('quand', { ascending: false }).limit(1).then(must),
         sb.from('mesures').select('cle,jour,data').order('jour').limit(1000).then(must),
       ]);
-      const G = { runs: {}, marches: {}, jours: {} }, all = Object.fromEntries([...COLS, 'velos', 'mes'].map(c => [c, {}]));
-      for (const x of se) { const c = /running$/.test(x.type) ? 'runs' : /(walking|hiking)$/.test(x.type) ? 'marches' : null, { essais, ...d } = x.data; if (c) G[c][d.d] = d; else if (/(cycling|biking)$/.test(x.type)) { delete d.tr; all.velos[d.d] = d; } }
-      for (const x of jo) G.jours[x.jour] = { ...x.data, ...(x.data.im != null ? { mi: x.data.im + 2 * (x.data.iv || 0) } : {}) };
-      for (const x of me) if (x.cle === 'poids' && x.data.kg) (G.jours[x.jour] ??= {}).kga = x.data.kg; else if (x.cle === 'vo2' && x.data.v) (all.mes.vo2 ??= { l: [] }).l.push([x.jour, x.data.v]); else if (x.cle === 'age' || x.cle === 'zones') all.mes[x.cle] = x.data;
-      for (const x of sa) all[x.col][x.id] = x.data;
-      for (const c in G) for (const [id, g] of Object.entries(G[c])) { const u = all[c][id]; all[c][id] = { ...u, ...g, ...(u?.t ? { t: u.t } : {}) }; }
-      const ps = Object.keys(all.jours).filter(d => all.jours[d].kga).sort(); for (const d of ps) all.jours[d].kg = +(all.jours[d].kga - all.jours[ps[0]].kga).toFixed(1);
-      const u = all.cfg.reglages; all.cfg.reglages = { fcmax: 180, ...u, ...(u?.fcu ? {} : all.mes.zones?.max ? { fcmax: all.mes.zones.max } : {}) };
+      const { all, garmin: G } = window.Logic.fusion({ seances: se, jours: jo, saisies: sa, mesures: me });
       garmin = G; sync = sy[0] ?? null; status();
       for (const c of ['mes', 'velos', ...COLS]) { const s = JSON.stringify(all[c]); if (s === last[c]) continue; last[c] = s; subs[c]?.({ docs: Object.entries(all[c]).map(([id, d]) => ({ id, data: () => d })) }); }
     })().finally(() => { loading = null; });
@@ -82,14 +75,41 @@
   });
   sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') show(true); });
 
+  // Notifications (Web Push) : l'abonnement de cet appareil est rangé dans la base privée.
+  const pushOk = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  let abo = null;
+  const b64 = k => { const s = atob(k.replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, x => x.charCodeAt(0)); };
+  const notif = () => !pushOk ? 'impossible' : abo && Notification.permission === 'granted' ? 'oui' : Notification.permission === 'denied' ? 'refus' : 'non';
+  function nVue(t) {
+    const e = notif(), m = $('nMsg'); if (!m) return;
+    m.textContent = t || { oui: 'Activées sur cet appareil.', non: 'Pas encore activées sur cet appareil.', refus: 'Bloquées par le navigateur : autorise-les dans les réglages du site, puis reviens ici.', impossible: 'Cet appareil ne les accepte pas ici. Sur Mac, ouvre Basecamp depuis le Dock.' }[e];
+    $('bPush').hidden = e === 'impossible' || e === 'refus'; $('bPush').textContent = e === 'oui' ? 'Désactiver sur cet appareil' : 'Activer sur cet appareil'; $('bPush').classList.toggle('go', e !== 'oui'); $('bEss').hidden = e !== 'oui';
+  }
+  const range = async s => { const j = s.toJSON(); must(await sb.from('abonnements').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, appareil: /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Autre' }, { onConflict: 'endpoint' })); };
+  async function nInit() { if (pushOk) try { const r = await navigator.serviceWorker.getRegistration(); abo = await r?.pushManager.getSubscription() || null; if (abo && Notification.permission === 'granted') await range(abo); } catch {} nVue(); }
+  async function bascule() {
+    const b = $('bPush'); b.disabled = true;
+    try {
+      if (notif() === 'oui') { const u = abo.endpoint; await abo.unsubscribe(); abo = null; must(await sb.from('abonnements').delete().eq('endpoint', u)); nVue(); return; }
+      if (await Notification.requestPermission() !== 'granted') { nVue(); return; }
+      const cle = must(await sb.rpc('cle_notifs')); if (!cle) throw Error('cle');
+      abo = await (await navigator.serviceWorker.ready).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(cle) });
+      await range(abo); nVue();
+    } catch { if (abo) { await abo.unsubscribe().catch(() => {}); abo = null; } nVue('L’activation n’a pas abouti. Vérifie ta connexion, puis réessaie.'); }
+    finally { b.disabled = false; }
+  }
+  async function essai() { try { nVue(must(await sb.rpc('essai_notif')) ? 'Essai envoyé : il arrive dans quelques secondes.' : 'Un essai vient de partir. Attends 20 secondes.'); } catch { nVue('Essai impossible. Vérifie ta connexion.'); } }
+
   async function logout() {
     if (JSON.parse(localStorage.getItem('bcq') || '[]').length && !confirm('Des saisies ne sont pas encore envoyées et seront perdues. Se déconnecter ?')) return;
+    if (abo) { const u = abo.endpoint; await abo.unsubscribe().catch(() => {}); await sb.from('abonnements').delete().eq('endpoint', u); }
     await sb.auth.signOut({ scope: 'local' }); for (const k of ['bc', 'bcq']) localStorage.removeItem(k); location.reload();
   }
-  addEventListener('DOMContentLoaded', () => { $('bSync').onclick = syncNow; $('bOut').onclick = logout; });
+  addEventListener('DOMContentLoaded', () => { $('bSync').onclick = syncNow; $('bOut').onclick = logout; $('bPush').onclick = bascule; $('bEss').onclick = essai; nVue(); });
   const wake = () => { if (document.visibilityState === 'visible' && $('login').hidden) load().catch(() => {}); };
   document.addEventListener('visibilitychange', wake); addEventListener('online', wake); setInterval(wake, 3e5);
-  window.cloud = { ready, load };
+  window.cloud = { ready, load, notif };
+  ready.then(nInit);
 
   // Mise à jour de l'application : la nouvelle version s'installe seule, sans couper une saisie en cours.
   if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') {

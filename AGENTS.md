@@ -7,3 +7,6 @@
 - Textes en français, tutoiement, termes techniques définis. Clair et sombre à vérifier, en 390 et 1200 px.
 - Les séances se font sur la montre : pas de chronomètre de course dans l'application.
 - Tests : `python3 tests/app.py` (faux serveur, aucune vraie donnée).
+- `site/logic.js` : toutes les décisions (plan, verdict, propositions, coucher, messages). Partagé avec `supabase/functions/rappels`, qui l'importe à un identifiant de commit figé : après un changement de règles, mettre à jour cet identifiant et redéployer la fonction.
+- Notifications : table `abonnements`, clés dans Vault, envois notés dans `prive.envois`. Deux messages seulement : matin de course, bilan du dimanche 19 h. Pas d'autre notification sans demande.
+- Tests des règles : `node tests/logic.mjs`.
