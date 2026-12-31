@@ -3,7 +3,7 @@
 import postgres from "npm:postgres@3.4.5";
 import webpush from "npm:web-push@3.6.7";
 // Regles partagees avec l application, figees a une version du depot : changer l identifiant puis redeployer.
-import "https://raw.githubusercontent.com/Nikuspokus/basecamp/SHA/site/logic.js";
+import "https://raw.githubusercontent.com/Nikuspokus/basecamp/fb0965e75ec68b160c8c43c443019aa423246e53/site/logic.js";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
 const SITE = "https://nikuspokus.github.io/basecamp/";
